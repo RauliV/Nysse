@@ -4,11 +4,45 @@
 #include "ui_mainwindow.h"
 #include "QTime"
 #include "gameengine.hh"
+#include <QApplication>
+#include <QCheckBox>
+#include <QGraphicsEllipseItem>
+#include <QGraphicsLineItem>
+#include <QGraphicsPixmapItem>
 #include <QLayout>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QMouseEvent>
+#include <QProcess>
+#include <QStatusBar>
 #include <QWidget>
 
 
-const int PADDING = 10;
+namespace {
+// Humalatason (0-5) muotokuva
+const char* const PORTRAITS[] = {
+    ":/graphics/0prom_small2.png", ":/graphics/1prom_small.png",
+    ":/graphics/2prom_small.png",  ":/graphics/3prom_small.png",
+    ":/graphics/4prom__small.png", ":/graphics/5prom_small.png"
+};
+
+const char* const RULES =
+        "Tavoite: ehdi ensimmäisenä punaisella X:llä merkittyyn maaliin.\n\n"
+        "Vuorollasi valitse määränpää kartalta (pysäkki, baari, automaatti tai "
+        "mikä tahansa kohta) ja kulkutapa, ja paina Move.\n"
+        "• Kävely: hidas ja ilmainen, ei promillerajaa.\n"
+        "• Taksi: nopea ja kallis, sallii humalan 4 asti. Taksin pitää olla 200 m "
+        "säteellä.\n"
+        "• Skootteri: kohtalainen nopeus ja hinta, humalaraja 1, akku rajoittaa matkaa.\n"
+        "• Nysse: mene pysäkin lähelle (200 m). Bussi vie valitsemallesi pysäkille "
+        "tai seuraavalle pysäkille. Lippu 5 €, humalaraja 3.\n\n"
+        "Enter bar: tuoppi 6 €, humala nousee. Yhdessä baarissa istuu helikopterilentäjä, "
+        "joka lentää sinut suoraan maaliin. Humalassa 5 tulee noutaja.\n"
+        "Withdraw cash: nosta lähimmästä pankkiautomaatista (kerran / automaatti, "
+        "enintään 100 €).";
+}
+
 
 MainWindow::MainWindow(QWidget *parent) :
     QMainWindow(parent),
@@ -17,7 +51,13 @@ MainWindow::MainWindow(QWidget *parent) :
 {
     ui->setupUi(this);
     ui->StartButton->setDisabled(true);
+    setTurnControlsEnabled(false);
     loadImages();
+
+    QAction* rules = new QAction("Säännöt", this);
+    connect(rules, &QAction::triggered, this, &MainWindow::showRules);
+    ui->menuHelp->addAction(rules);
+    statusBar()->showMessage("Aseta pelaajat (SETTINGS) ja aloita (START GAME)");
 }
 
 MainWindow::~MainWindow()
@@ -39,84 +79,225 @@ void MainWindow::setTick(int t)
 void MainWindow::setTimer()
 {
     timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this, &MainWindow::tickClock);
     timer->start(tick_);
-    timer->setInterval(1000);
 
-    connect(timer, &QTimer::timeout, map_scene, &QGraphicsScene::advance);
-
-    connect(timer, &QTimer::timeout, this, &MainWindow::updateActors);
-
+    // Kartan päivitys omalla ajastimellaan: bussit liikkuvat (Logicin ajastin)
+    // myös silloin, kun peli odottaa pelaajan siirtoa
+    if (renderTimer_ == nullptr)
+    {
+        renderTimer_ = new QTimer(this);
+        connect(renderTimer_, &QTimer::timeout, map_scene, &QGraphicsScene::advance);
+        connect(renderTimer_, &QTimer::timeout, this, &MainWindow::updateActors);
+        renderTimer_->start(100);
+    }
 
     ui->travelTimeLcd->setPalette(Qt::red);
     eTime_.start();
-    connect(timer, &QTimer::timeout, this, &MainWindow::tickClock);
 }
 
 
 void MainWindow::tickClock()
 {
-    int tSeconds = eTime_.elapsed()/1000;
-    int minutes = tSeconds/60;
-    int seconds = tSeconds % 60;
-    minutes = minutes % 60;
-    std::string minutesStr = "";
-    std::string secondsStr = "";
+    int tSeconds = static_cast<int>(eTime_.elapsed() / 1000);
+    QString elapsed = QString("%1:%2").arg((tSeconds / 60) % 60, 2, 10, QChar('0'))
+                                      .arg(tSeconds % 60, 2, 10, QChar('0'));
+    ui->travelTimeLcd->display(elapsed);
 
-
-    //muotoillaan näyttö halutunlaiseksi
-    if (minutes<10)
+    if (engine_ != nullptr)
     {
-        minutesStr = "0"+std::to_string(minutes);
+        engine_->onTheTick();
     }
-    else
-    {
-        minutesStr = std::to_string(minutes);
-    }
-
-    if (seconds<10)
-    {
-        secondsStr = "0"+std::to_string(seconds);
-    }
-    else
-    {
-        secondsStr = std::to_string(seconds);
-    }
-
-    QString elaplsedTime = QString::fromStdString(minutesStr +":" +secondsStr);
-    ui->travelTimeLcd->display(elaplsedTime);
-
-
-    //tässä kohtaa engine rikki
-
-    engine_->onTheTick();
-
 }
 
 void MainWindow::mouseClicked(std::shared_ptr<Interface::IStop> place)
 {
-    qDebug() << place->getName();
-    ui->DestinationValueLabel->setText(place->getName());
+    destination_ = place;
+    hasPointDestination_ = false;
+    if (destinationMarker_ != nullptr)
+    {
+        destinationMarker_->setVisible(false);
+    }
+    QString name = place->getName();
+    if (std::dynamic_pointer_cast<CourseSide::Stop>(place) != nullptr)
+    {
+        name = "Pysäkki " + name;
+    }
+    ui->DestinationValueLabel->setText(name);
+    updateMoveButton();
+}
+
+void MainWindow::setPointDestination(int x, int y)
+{
+    destination_ = nullptr;
+    hasPointDestination_ = true;
+    pointDestination_.setXY(x, y);
+    ui->DestinationValueLabel->setText(QString("Piste (%1, %2)").arg(x).arg(y));
+
+    if (destinationMarker_ == nullptr)
+    {
+        QGraphicsEllipseItem* marker = map_scene->addEllipse(-5, -5, 10, 10,
+                                                             QPen(Qt::blue, 2));
+        marker->setZValue(10);
+        destinationMarker_ = marker;
+    }
+    destinationMarker_->setPos(x, y);
+    destinationMarker_->setVisible(true);
+    updateMoveButton();
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (map_scene != nullptr && watched == ui->mapView->viewport()
+            && event->type() == QEvent::MouseButtonPress)
+    {
+        QMouseEvent* mouse = static_cast<QMouseEvent*>(event);
+        QPointF scenePos = ui->mapView->mapToScene(mouse->pos());
+        // Paikan (pysäkki, baari, automaatti) klikkauksen hoitaa LocationItem
+        for (QGraphicsItem* item : map_scene->items(scenePos))
+        {
+            if (dynamic_cast<LocationItem*>(item) != nullptr)
+            {
+                return false;
+            }
+        }
+        if (map_scene->sceneRect().contains(scenePos))
+        {
+            setPointDestination(static_cast<int>(scenePos.x()),
+                                static_cast<int>(scenePos.y()));
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::newTurn(std::shared_ptr<Player> &player)
 {
     playerInTurn_ = player;
     timer->stop();
-    ui->WithdrawPushButton_2->setEnabled(true);
-    ui->NysseCheckBox->setEnabled(true);
-    ui->WalkCheckBox->setEnabled(true);
-    ui->TaxiCheckBox->setEnabled(true);
-    ui->ScooterCheckBox->setEnabled(true);
+    setTurnControlsEnabled(true);
+    updatePlayerPanels();
+    statusBar()->showMessage("Vuorossa: " + QString::fromStdString(player->getName()));
+}
+
+void MainWindow::showMessage(QString text)
+{
+    statusBar()->showMessage(text, 8000);
+}
+
+void MainWindow::onGameOver(QString text)
+{
+    if (timer != nullptr)
+    {
+        timer->stop();
+    }
+    setTurnControlsEnabled(false);
+    updatePlayerPanels();
+    statusBar()->showMessage(text);
+    QMessageBox::information(this, "Peli päättyi", text + "\n\nUusi peli: NEW GAME");
+}
+
+void MainWindow::setTurnControlsEnabled(bool enabled)
+{
+    ui->WalkCheckBox->setEnabled(enabled);
+    ui->NysseCheckBox->setEnabled(enabled);
+    ui->TaxiCheckBox->setEnabled(enabled);
+    ui->ScooterCheckBox->setEnabled(enabled);
+    bool canAct = enabled && engine_ != nullptr && !engine_->isGameOver();
+    ui->EnterBarPushButton->setEnabled(canAct && engine_->nearestBar() != nullptr);
+    ui->WithdrawPushButton_2->setEnabled(canAct && engine_->nearestAtm() != nullptr);
+    if (enabled)
+    {
+        updateMoveButton();
+    }
+    else
+    {
+        ui->MovePushButton->setEnabled(false);
+    }
+}
+
+void MainWindow::updateMoveButton()
+{
+    bool modeChosen = ui->WalkCheckBox->isChecked() || ui->NysseCheckBox->isChecked()
+            || ui->TaxiCheckBox->isChecked() || ui->ScooterCheckBox->isChecked();
+    // Nysse vie seuraavalle pysäkille myös ilman valittua määränpäätä
+    bool hasDestination = destination_ != nullptr || hasPointDestination_
+            || ui->NysseCheckBox->isChecked();
+    bool myTurn = playerInTurn_ != nullptr && playerInTurn_->isIdle()
+            && ui->WalkCheckBox->isEnabled();
+    ui->MovePushButton->setEnabled(modeChosen && hasDestination && myTurn);
+}
+
+void MainWindow::resumeGame()
+{
+    setTurnControlsEnabled(false);
+    updatePlayerPanels();
+    timer->start(tick_);
 }
 
 
 void MainWindow::addActor(int locX, int locY, int type, std::shared_ptr<Interface::IActor> actor)
 {
+    if (actor != nullptr && actorItems_.count(actor.get()) > 0)
+    {
+        return; // on jo kartalla
+    }
     std::shared_ptr<QImage> img = getActorImage(actor);
     ActorItem* nActor = new ActorItem(locX, locY, type, img, actor);
     actors_.push_back(nActor);
+    if (actor != nullptr)
+    {
+        actorItems_[actor.get()] = nActor;
+    }
+    if (std::dynamic_pointer_cast<Player>(actor) != nullptr)
+    {
+        nActor->setZValue(5); // pelaajat muiden päällä
+    }
     map_scene->addItem(nActor);
     last_ = nActor;
+}
+
+void MainWindow::syncActorItems()
+{
+    if (engine_ == nullptr || map_scene == nullptr)
+    {
+        return;
+    }
+    std::set<Interface::IActor*> alive;
+    for (auto const& actor : engine_->getActors())
+    {
+        // Matkustajia ei piirretä, joten niille ei luoda kuvakkeita
+        if (actor == nullptr || actor->isRemoved() ||
+            std::dynamic_pointer_cast<CourseSide::Passenger>(actor) != nullptr)
+        {
+            continue;
+        }
+        alive.insert(actor.get());
+        if (actorItems_.count(actor.get()) == 0)
+        {
+            Interface::Location loc = actor->giveLocation();
+            addActor(loc.giveX(), loc.giveY(), 0, actor);
+        }
+    }
+    // Poistetaan kuvakkeet toimijoilta, jotka on poistettu kaupungista
+    for (auto it = actorItems_.begin(); it != actorItems_.end(); )
+    {
+        if (alive.count(it->first) == 0)
+        {
+            ActorItem* item = it->second;
+            actors_.removeAll(item);
+            if (last_ == item)
+            {
+                last_ = nullptr;
+            }
+            map_scene->removeItem(item);
+            delete item;
+            it = actorItems_.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
 }
 
 void MainWindow::addStaticItem(int locX, int locY, std::shared_ptr<Interface::IStop> place)
@@ -130,17 +311,21 @@ void MainWindow::addStaticItem(int locX, int locY, std::shared_ptr<Interface::IS
 
 void MainWindow::updateCoords(int nX, int nY)
 {
-    last_->setCoord(nX, nY);
+    if (last_ != nullptr)
+    {
+        last_->setCoord(nX, nY);
+    }
 }
 
 void MainWindow::updateActors()
 {
-    //onTheTick(getPlayers().front());   //Tämä ehkä pitäisi saada järkevämpään paikkaan.
+    syncActorItems();
 
     for( int i = 0; i < actors_.size();i++)
     {
         actors_.at(i)->updateCoords();
     }
+    updatePlayerPanels();
 }
 
 void MainWindow::setPicture(QImage &img)
@@ -150,6 +335,7 @@ void MainWindow::setPicture(QImage &img)
     mapScene->setSceneRect(0,0,500,500);
     mapScene->setBackgroundBrush(img);
     ui->mapView->setScene(mapScene);
+    ui->mapView->viewport()->installEventFilter(this);
     map_scene = mapScene;
 
 }
@@ -160,71 +346,92 @@ void MainWindow::createPlayerPortraits()
     this->setFixedWidth((820 + 150*playerCount_)-150);
     ui->horizontalLayout->setSizeConstraint(QLayout::SetFixedSize);
 
-    std::list<std::shared_ptr<Player>> playerList = getPlayers();
-    std::list<std::shared_ptr<Player>>::iterator it;
     //going through all players to create individual portraits
-    for(it = playerList.begin(); it != playerList.end(); it++)
+    for (auto const& player : engine_->getPlayers())
     {
         //Widget that will contain all player info
-        std::shared_ptr<Player> player = *it;
         QWidget* playerLayoutWidget = new QWidget;
         playerLayoutWidget->setMaximumSize(300, 300);
         playerLayoutWidget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
 
-        //labels
-        QLabel* nameLabel = new QLabel;
-        QLabel* cashLabel = new QLabel;
-        QLabel* bankLabel = new QLabel;
-        QLabel* drunknessLabel = new QLabel;
+        PlayerPanel panel;
+        panel.player = player;
+        panel.name = new QLabel;
+        panel.cash = new QLabel;
+        panel.bank = new QLabel;
+        panel.drunkness = new QLabel;
+        panel.shownLevel = -1;
 
-        //Labels for player info
-        nameLabel->setText(QString::fromStdString(player->getName()));
-        cashLabel->setText("Cash: " + QString::number(player->getCash()));
-        bankLabel->setText("Bank: " + QString::number(player->getBank()));
-        drunknessLabel->setText("Drunkness: " + QString::number(player->getDrunkness()));
-
-        //Portrait for player image
-        portrait = new QGraphicsScene(this);
-        portrait->setSceneRect(0,0,150,150);
+        //Portrait for player image, background in player's colour
+        panel.portrait = new QGraphicsScene(this);
+        panel.portrait->setSceneRect(0,0,120,120);
         std::string color = player->getColour();
         if(color == "Red")
         {
-            portrait->setBackgroundBrush(Qt::red);
+            panel.portrait->setBackgroundBrush(Qt::red);
         }
         else if(color == "Blue")
         {
-            portrait->setBackgroundBrush(Qt::blue);
+            panel.portrait->setBackgroundBrush(Qt::blue);
         }
         else if(color == "Green")
         {
-            portrait->setBackgroundBrush(Qt::green);
+            panel.portrait->setBackgroundBrush(Qt::green);
         }
         else if(color == "Yellow")
         {
-            portrait->setBackgroundBrush(Qt::yellow);
+            panel.portrait->setBackgroundBrush(Qt::yellow);
         }
-
-        //portrait->setBackgroundBrush()
-
-        //KOITIN PIENEMMÄLLÄ KUVALLA JA FRAMELLA, MAHTUUKO PAREMMIN
-
-        QPixmap pixmap_portrait(":/graphics/0prom_small2.png");
         QGraphicsView* portraitView = new QGraphicsView;
-        portrait->setForegroundBrush(pixmap_portrait);
         portraitView->setSceneRect(0,0,120,120);
-        pixmap_portrait = pixmap_portrait.scaled(portraitView->size(), Qt::IgnoreAspectRatio);
-        portraitView->setScene(portrait);
-
+        portraitView->setScene(panel.portrait);
 
         //Vertical layout for labels and portrait
         QVBoxLayout* vLayout = new QVBoxLayout;
-        vLayout->addWidget(nameLabel);
-        vLayout->addWidget(cashLabel);
-        vLayout->addWidget(bankLabel);
-        vLayout->addWidget(drunknessLabel);
+        vLayout->addWidget(panel.name);
+        vLayout->addWidget(panel.cash);
+        vLayout->addWidget(panel.bank);
+        vLayout->addWidget(panel.drunkness);
         vLayout->addWidget(portraitView);
         playerLayoutWidget->setLayout(vLayout);
         ui->horizontalLayout->addWidget(playerLayoutWidget);
+        panels_.push_back(panel);
+    }
+    updatePlayerPanels();
+}
+
+void MainWindow::updatePlayerPanels()
+{
+    for (auto& panel : panels_)
+    {
+        auto const& player = panel.player;
+        QString name = QString::fromStdString(player->getName());
+        if (player->isRemoved())
+        {
+            name += " (noudettu)";
+        }
+        else if (player == playerInTurn_ && player->isIdle()
+                 && engine_ != nullptr && !engine_->isGameOver())
+        {
+            name = "▶ " + name;
+        }
+        panel.name->setText(name);
+        panel.cash->setText("Cash: " + QString::number(player->getCash(), 'f', 2) + " €");
+        panel.bank->setText("Bank: " + QString::number(player->getBank()) + " €");
+        panel.drunkness->setText("Drunkness: " + QString::number(player->getDrunkness())
+                                 + "/" + QString::number(MAX_DRUNKNESS));
+
+        int level = std::max(0, std::min(player->getDrunkness(), MAX_DRUNKNESS));
+        if (level != panel.shownLevel)
+        {
+            panel.portrait->clear();
+            QPixmap pixmap(PORTRAITS[level]);
+            QGraphicsPixmapItem* face = panel.portrait->addPixmap(
+                        pixmap.scaled(120, 120, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            face->setPos((120 - face->boundingRect().width()) / 2,
+                         (120 - face->boundingRect().height()) / 2);
+            panel.shownLevel = level;
+        }
     }
 }
 
@@ -238,26 +445,52 @@ void MainWindow::on_SettingsButton_clicked()
 
 void MainWindow::on_StartButton_clicked()
 {
+    if (engine_ == nullptr)
+    {
+        return;
+    }
     setTimer();
-    //setBoard(playerSpecs_);
     createPlayerPortraits();
     ui->StartButton->setDisabled(true);
     ui->SettingsButton->setDisabled(true);
-
+    statusBar()->showMessage("Peli alkoi! Maali on punainen X.", 5000);
 }
 
 void MainWindow::savePlayerInfo(int playerCount, std::vector<std::pair<std::string, std::string> > playerSpecs)
 {
-    ui->StartButton->setEnabled(true);
+    if (playerSpecs.empty() || engine_ != nullptr)
+    {
+        return;
+    }
     playerCount_ = playerCount;
     playerSpecs_ = playerSpecs;
-    //std::shared_ptr<GameEngine>
-    //GameEngine* engine = new GameEngine(createPlayers(playerSpecs_));
-    engine_        = createPlayers(playerSpecs_);
+    engine_ = createPlayers(playerSpecs_);
 
-    //connect(engine_.get(), &GameEngine::nextTurn, this, &MainWindow::newTurn);
+    connect(engine_.get(), &GameEngine::addActor, this, &MainWindow::addActor);
+    connect(engine_.get(), &GameEngine::addStaticItem, this, &MainWindow::addStaticItem);
+    connect(engine_.get(), &GameEngine::nextTurn, this, &MainWindow::newTurn);
+    connect(engine_.get(), &GameEngine::message, this, &MainWindow::showMessage);
+    connect(engine_.get(), &GameEngine::gameOver, this, &MainWindow::onGameOver);
 
-    // tässä kohtaa engine_ on vielä oikein
+    // Pysäkit, baarit ja automaatit sekä alkutilanteen toimijat kartalle
+    engine_->addStaticItems();
+    engine_->addActorItems();
+
+    // Maali punaisella X:llä
+    Interface::Location goal = engine_->getGoalLocation();
+    QPen goalPen(Qt::red, 4);
+    QGraphicsLineItem* l1 = map_scene->addLine(-8, -8, 8, 8, goalPen);
+    QGraphicsLineItem* l2 = map_scene->addLine(-8, 8, 8, -8, goalPen);
+    for (QGraphicsLineItem* l : {l1, l2})
+    {
+        l->setPos(goal.giveX(), goal.giveY());
+        l->setZValue(8);
+        l->setToolTip("Maali");
+    }
+
+    ui->StartButton->setEnabled(true);
+    ui->SettingsButton->setDisabled(true);
+    statusBar()->showMessage("Pelaajat valmiina, paina START GAME");
 }
 
 std::shared_ptr<QImage> MainWindow::getActorImage(std::shared_ptr<Interface::IActor> actor)
@@ -300,107 +533,147 @@ void MainWindow::loadImages()
     scooterImg_= std::make_shared<QImage> (QImage(":/graphics/scooter_icon.png"));
     walkImg_= std::make_shared<QImage> (QImage(":/graphics/walk_or_passenger_icon.png"));
     barImg_= std::make_shared<QImage> (QImage(":/graphics/bar_icon_2.png"));
-    atmImg_ = std::make_shared<QImage> (QImage(":/graphics/bus_stop_icon.png"));
+    // Automaatille ei ole kuvaketta: LocationItem piirtää sen itse
+    atmImg_ = nullptr;
     stopImg_ = std::make_shared<QImage> (QImage(":/graphics/bus_stop_file_2.png"));
-}
-
-void MainWindow::on_travelTimeLcd_overflow(int lkm)
-{
-    lkm ++;
-    ui->travelTimeLcd->display(lkm);
-    timer->intervalAsDuration();
 }
 
 void MainWindow::on_MovePushButton_clicked()
 {
-    qDebug() << "Liikutaan " + ui->DestinationValueLabel->text();
-    //emit endTurn();
-    timer->start(tick_);
-    ui->MovePushButton->setDisabled(true);
-    ui->WithdrawPushButton_2->setDisabled(true);
+    if (engine_ == nullptr || playerInTurn_ == nullptr)
+    {
+        return;
+    }
+    QString error;
+    if (ui->NysseCheckBox->isChecked())
+    {
+        // Kohteena valittu pysäkki tai seuraava pysäkki
+        error = engine_->startNysseJourney(
+                    std::dynamic_pointer_cast<CourseSide::Stop>(destination_));
+    }
+    else
+    {
+        if (destination_ == nullptr && !hasPointDestination_)
+        {
+            showMessage("Valitse ensin määränpää kartalta");
+            return;
+        }
+        Interface::Location target = destination_ ? destination_->getLocation()
+                                                  : pointDestination_;
+        if (ui->WalkCheckBox->isChecked())
+        {
+            error = engine_->startWalk(target);
+        }
+        else if (ui->TaxiCheckBox->isChecked())
+        {
+            error = engine_->startVehicleJourney("taxi", target);
+        }
+        else if (ui->ScooterCheckBox->isChecked())
+        {
+            error = engine_->startVehicleJourney("scooter", target);
+        }
+        else
+        {
+            error = "Valitse kulkutapa";
+        }
+    }
+    if (!error.isEmpty())
+    {
+        showMessage(error);
+        return;
+    }
+    if (!ui->NysseCheckBox->isChecked())
+    {
+        showMessage(QString::fromStdString(playerInTurn_->getName()) + " lähti matkaan: "
+                    + ui->DestinationValueLabel->text());
+    }
+    resumeGame();
+}
+
+// Kulkutavoista vain yksi kerrallaan
+void MainWindow::chooseMode(QCheckBox* chosen, bool checked)
+{
+    if (checked)
+    {
+        for (QCheckBox* box : {ui->WalkCheckBox, ui->NysseCheckBox,
+                               ui->TaxiCheckBox, ui->ScooterCheckBox})
+        {
+            if (box != chosen)
+            {
+                box->setChecked(false);
+            }
+        }
+    }
+    updateMoveButton();
 }
 
 void MainWindow::on_WalkCheckBox_toggled(bool checked)
 {
-    if(checked)
-    {
-        ui->NysseCheckBox->setCheckState(Qt::Unchecked);
-        ui->TaxiCheckBox->setCheckState(Qt::Unchecked);
-        ui->ScooterCheckBox->setCheckState(Qt::Unchecked);
-        if(ui->DestinationValueLabel->text().size()>0)
-        {
-            ui->MovePushButton->setEnabled(true);
-            if(std::dynamic_pointer_cast<Bar>(destination_) != 0)
-            {
-                ui->EnterBarPushButton->setEnabled(true);
-            }
-        }
-    }
-
+    chooseMode(ui->WalkCheckBox, checked);
 }
 
 void MainWindow::on_NysseCheckBox_toggled(bool checked)
 {
-    if(checked)
-    {
-        ui->WalkCheckBox->setCheckState(Qt::Unchecked);
-        ui->TaxiCheckBox->setCheckState(Qt::Unchecked);
-        ui->ScooterCheckBox->setCheckState(Qt::Unchecked);
-        if(ui->DestinationValueLabel->text().size()>0)
-        {
-            ui->MovePushButton->setEnabled(true);
-            if(std::dynamic_pointer_cast<Bar>(destination_) != 0)
-            {
-                ui->EnterBarPushButton->setEnabled(true);
-            }
-        }
-    }
+    chooseMode(ui->NysseCheckBox, checked);
 }
 
 void MainWindow::on_TaxiCheckBox_toggled(bool checked)
 {
-    if(checked)
-    {
-        ui->NysseCheckBox->setCheckState(Qt::Unchecked);
-        ui->WalkCheckBox->setCheckState(Qt::Unchecked);
-        ui->ScooterCheckBox->setCheckState(Qt::Unchecked);
-        if(ui->DestinationValueLabel->text().size()>0)
-        {
-            ui->MovePushButton->setEnabled(true);
-            if(std::dynamic_pointer_cast<Bar>(destination_) != 0)
-            {
-                ui->EnterBarPushButton->setEnabled(true);
-            }
-        }
-    }
+    chooseMode(ui->TaxiCheckBox, checked);
 }
 
 void MainWindow::on_ScooterCheckBox_toggled(bool checked)
 {
-    if(checked)
-    {
-        ui->NysseCheckBox->setCheckState(Qt::Unchecked);
-        ui->TaxiCheckBox->setCheckState(Qt::Unchecked);
-        ui->WalkCheckBox->setCheckState(Qt::Unchecked);
-        if(ui->DestinationValueLabel->text().size()>0)
-        {
-            ui->MovePushButton->setEnabled(true);
-            if(std::dynamic_pointer_cast<Bar>(destination_) != 0)
-            {
-                ui->EnterBarPushButton->setEnabled(true);
-            }
-        }
-    }
+    chooseMode(ui->ScooterCheckBox, checked);
 }
 
 void MainWindow::on_EnterBarPushButton_clicked()
 {
-    timer->start(tick_);
-    std::shared_ptr<Bar> bar = std::dynamic_pointer_cast<Bar>(destination_);
-    emit enterBar(bar);
+    if (engine_ == nullptr)
+    {
+        return;
+    }
+    QString error = engine_->enterNearestBar();
+    if (!error.isEmpty())
+    {
+        showMessage(error);
+        return;
+    }
+    if (!engine_->isGameOver())
+    {
+        resumeGame();
+    }
 }
 
 void MainWindow::on_WithdrawPushButton_2_clicked()
 {
-    playerInTurn_->withdrawCash(20);
+    if (engine_ == nullptr)
+    {
+        return;
+    }
+    QString error = engine_->useNearestAtm();
+    if (!error.isEmpty())
+    {
+        showMessage(error);
+        return;
+    }
+    // Automaatin käyttö on vuoron toiminto: vuoro siirtyy
+    resumeGame();
+}
+
+void MainWindow::on_endTurn_clicked()
+{
+    // NEW GAME: käynnistetään ohjelma uudelleen puhtaalta pöydältä
+    QProcess::startDetached(QCoreApplication::applicationFilePath(), QStringList());
+    qApp->quit();
+}
+
+void MainWindow::on_quitGame_clicked()
+{
+    qApp->quit();
+}
+
+void MainWindow::showRules()
+{
+    QMessageBox::information(this, "Säännöt", RULES);
 }

@@ -1,6 +1,8 @@
 #include "atm.hh"
+#include "setboard.hh"
 
-Atm::Atm()
+Atm::Atm() :
+    cash_(ATM_CASH_AT_BEGINNING)
 {
 
 }
@@ -15,7 +17,9 @@ Interface::Location Atm::getLocation() const{
 }
 
 QString Atm::getName() const
-{return "";}
+{
+    return name_;
+}
 
 void Atm::setLocation(const Interface::Location &location)
 {
@@ -24,5 +28,5 @@ void Atm::setLocation(const Interface::Location &location)
 
 void Atm::setName(const QString &name)
 {
-    QString empty = name;
+    name_ = name;
 }

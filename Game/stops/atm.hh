@@ -34,7 +34,10 @@ public:
         return nullreturn;
     }
 
+    int getCash() const { return cash_; }
+    void withdraw(int amount) { cash_ -= amount; }
 private:
+    int cash_;
     Interface::Location location_;
     QString name_;
 

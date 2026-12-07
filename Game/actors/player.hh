@@ -23,7 +23,7 @@ public:
 
     bool spendCash(double amount);
     bool withdrawCash(int amount);
-    int getCash();
+    double getCash();
     int getBank();
 
     void drink(int amount);
@@ -58,7 +58,8 @@ public:
 
 
 private:
-    int cash_;
+    double cash_;
+    bool removed_ = false;
     int drunkness_;
     int bank_;
     bool idle_ = true;
@@ -68,7 +69,7 @@ private:
     Interface::Location chosenLocation_;
     int currentSteps_;
     std::shared_ptr<std::vector<Interface::Location>> routeVector_;
-    bool isInBar_;
+    bool isInBar_ = false;
 
 
 };

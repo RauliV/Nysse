@@ -74,6 +74,8 @@ public:
 
     Interface::Location getGoalLocation () const;
 
+    void setGameOver (bool over);
+
 private:
    std::shared_ptr <MainWindow> mainWindowPtr_;
    std::shared_ptr<CourseSide::Logic> gamePtr_;
@@ -85,6 +87,7 @@ private:
    std::list<std::shared_ptr<Atm>> atmList_;
    std::shared_ptr<QTime> gameClock_;
    Interface::Location goalLocation_;
+   bool gameOver_ = false;
 
 };
 

@@ -39,6 +39,8 @@ public:
 
     int getBatteryStatus() const;
 
+    void drainBattery(double amount);
+
 
 
 

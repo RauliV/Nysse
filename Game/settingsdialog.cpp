@@ -18,12 +18,21 @@ settingsDialog::~settingsDialog()
 
 void settingsDialog::on_buttonBox_accepted()
 {
+    // OK ilman Confirmia: luodaan pelaajat valitulla määrällä oletusarvoin
+    if (players_.empty())
+    {
+        on_ConfirmPushButton_clicked();
+    }
     //extracting player names and colors from the widgets
     for(unsigned int i = 0; i < players_.size(); i++)
     {
         QLineEdit* nameEdit = std::get<0>(players_.at(i));
         QComboBox* colorEdit = std::get<1>(players_.at(i));
-        QString name = nameEdit->text();
+        QString name = nameEdit->text().trimmed();
+        if (name.isEmpty() || name == "Name")
+        {
+            name = QString("Pelaaja %1").arg(i + 1);
+        }
         std::string sName = name.toUtf8().constData();
         QString color = colorEdit->currentText();
         std::string sColor = color.toUtf8().constData();
@@ -58,6 +67,8 @@ std::pair<QLineEdit*, QComboBox*> settingsDialog::createPlayerOptions()
     QComboBox *playerColor = new QComboBox();
     QStringList colors = {"Red", "Blue", "Green", "Yellow"};
     playerColor->addItems(colors);
+    // Eri pelaajille oletuksena eri värit
+    playerColor->setCurrentIndex(static_cast<int>(players_.size()) % colors.size());
     std::pair<QLineEdit*, QComboBox*> specs(playerName, playerColor);
 
     //Creating layout for the widgets

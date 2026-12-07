@@ -22,6 +22,18 @@ void ActorItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *option,
         }
         else
         {
+            if (auto player = std::dynamic_pointer_cast<Player>(actor_))
+            {
+                static const std::map<std::string, QColor> colours = {
+                    {"Red", Qt::red}, {"Blue", Qt::blue},
+                    {"Green", Qt::green}, {"Yellow", Qt::yellow}};
+                auto it = colours.find(player->getColour());
+                QColor c = (it != colours.end()) ? it->second : QColor(Qt::white);
+                c.setAlpha(170);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(c);
+                painter->drawEllipse(bounds.adjusted(-3, -3, 3, 3));
+            }
             painter->drawImage(bounds, *icon_);
         }
     }

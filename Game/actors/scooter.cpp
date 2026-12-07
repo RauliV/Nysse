@@ -1,12 +1,14 @@
 #include "scooter.hh"
+#include <algorithm>
 
 Scooter::Scooter()
 {
-    battery_ = 100;
-    speed_ = 2;
-    costPerTick_ = 0.4;
-    batteryPerTick_ = 2;
-    maxPromilleLevel_ = 2;
+    // Kohtalainen nopeus ja hinta, alhainen promilleraja
+    battery_ = 300;
+    speed_ = 3;
+    costPerTick_ = 0.05;
+    batteryPerTick_ = 1;
+    maxPromilleLevel_ = 1;
 
 }
 
@@ -80,3 +82,8 @@ void Scooter::remove()
  {
      return battery_;
  }
+
+void Scooter::drainBattery(double amount)
+{
+    battery_ = std::max(0, battery_ - static_cast<int>(amount));
+}

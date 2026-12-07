@@ -48,7 +48,7 @@ public:
 private:
     Interface::Location location_;
     QString name_;
-    bool pilot_;
+    bool pilot_ = false;
 
 
 

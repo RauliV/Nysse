@@ -103,13 +103,13 @@ std::vector<std::shared_ptr<Interface::IActor>> City::getNearbyActors(Interface:
 
 bool City::isGameOver() const
 {
-    for (auto const& player : playerList_)
-        if (player->giveLocation() == goalLocation_)
-        {
-            return true;
-        }
+    // GameEngine päättää pelin (maali, helikopteri tai noutaja)
+    return gameOver_;
+}
 
-    return false;
+void City::setGameOver(bool over)
+{
+    gameOver_ = over;
 }
 
 

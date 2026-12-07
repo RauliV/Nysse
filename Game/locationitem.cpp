@@ -15,18 +15,25 @@ QRectF LocationItem::boundingRect() const
 void LocationItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget)
 {
     QRectF bounds = boundingRect();
-    QBrush brush;
+    if (place_ != nullptr && toolTip().isEmpty())
+    {
+        setToolTip(place_->getName());
+    }
     if(icon_== nullptr)
     {
-        brush = Qt::black;
-        painter->setBrush(brush);
-        painter->drawEllipse(bounds);
+        // Pankkiautomaatti (ei kuvaketta): vihreä laatta ja €-merkki
+        painter->setBrush(QColor(20, 140, 60));
+        painter->setPen(Qt::white);
+        painter->drawRoundedRect(bounds, 3, 3);
+        QFont font = painter->font();
+        font.setBold(true);
+        font.setPixelSize(static_cast<int>(bounds.height() * 0.8));
+        painter->setFont(font);
+        painter->drawText(bounds, Qt::AlignCenter, QString::fromUtf8("€"));
     }
     else
     {
         painter->drawImage(bounds, *icon_);
-        this->setToolTip(place_->getName());
-
     }
 }
 

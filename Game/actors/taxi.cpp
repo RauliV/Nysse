@@ -2,9 +2,10 @@
 
 Taxi::Taxi()
 {
-    speed_ = 2;
-    costPerTick_ = 0.4;
-    int maxPromilleLevel_ = 2;
+    // Nopea ja kallis, korkea promilleraja (askelia/tikki, €/tikki)
+    speed_ = 5;
+    costPerTick_ = 0.25;
+    maxPromilleLevel_ = 4;
 }
 
 Taxi::~Taxi()

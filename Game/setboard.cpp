@@ -64,19 +64,19 @@ void startingPointsSetup()
     for (auto const&  player : cityPtrSet->getPlayerList())
     {
         Interface::Location startingPoint = getRandomLocation();
-        startingPoint.setXY(getRandomLocation().giveX(),
-        getRandomLocation().giveY());
 
         // Etäisyys targetLocationin ja arvotun pisteen välillä
         double distance = Interface::Location::calcDistance(startingPoint,
                cityPtrSet->getGoalLocation()); // Etäisyys targetLocationin ja arvotun pisteen välillä
 
-        //Kunnes tresholdin sisällä.
-        while (distance < (DISTANCE_TO_TARGET-DISTANCE_TRESHOLD) or
-            (distance > (DISTANCE_TO_TARGET+DISTANCE_TRESHOLD)))
+        //Kunnes tresholdin sisällä. (Aiemmin silmukka loi uuden paikallisen
+        //muuttujan, jolloin pelaaja jäi ensimmäiseen arvottuun pisteeseen.)
+        int tries = 0;
+        while ((distance < (DISTANCE_TO_TARGET-DISTANCE_TRESHOLD) or
+            (distance > (DISTANCE_TO_TARGET+DISTANCE_TRESHOLD))) and tries++ < 100000)
 
         {
-            Interface::Location startingPoint = getRandomLocation();
+            startingPoint = getRandomLocation();
             distance = Interface::Location::calcDistance(startingPoint, cityPtrSet->getGoalLocation());
         }
 
@@ -125,6 +125,7 @@ void createAtmsBars()
     {
         std::shared_ptr<Bar> barPtr = std::make_shared<Bar> ();
         barPtr->setLocation(getRandomLocation());
+        barPtr->setName("Baari " + QString::number(it + 1));
         if (it == pilot)
         {
             barPtr -> setPilot(true);
@@ -147,6 +148,7 @@ void createAtmsBars()
     {
         std::shared_ptr<Atm> atmPtr = std::make_shared<Atm> ();
         atmPtr->setLocation(getRandomLocation());
+        atmPtr->setName("Pankkiautomaatti " + QString::number(it + 1));
 
         aList.push_back(atmPtr);
         cityPtrSet->addStop(atmPtr);
@@ -213,8 +215,7 @@ std::shared_ptr<GameEngine> createPlayers(std::vector<std::pair<std::string, std
     std::shared_ptr<GameEngine> myGame = std::make_shared<GameEngine>
             (playerList.front(), cityPtrSet, cityPtrSet->getGoalLocation());
     myGame->addPlayerVec(playerVec);
-    myGame->addActorItems();
-    myGame->addStaticItems();
+    // Karttakohteet piirretään vasta MainWindowissa, kun signaalit on kytketty
 
     return myGame;
 

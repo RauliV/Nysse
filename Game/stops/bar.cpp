@@ -15,7 +15,9 @@ Interface::Location Bar::getLocation() const{
 }
 
 QString Bar::getName() const
-{return "";}
+{
+    return name_;
+}
 
 void Bar::setLocation(const Interface::Location &location)
 {
@@ -24,7 +26,7 @@ void Bar::setLocation(const Interface::Location &location)
 
 void Bar::setName(const QString &name)
 {
-    QString empty = name;
+    name_ = name;
 }
 
 

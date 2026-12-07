@@ -15,7 +15,7 @@ Player::Player(std::string name, std::string colour):
 
 void Player::remove()
 {
-
+    removed_ = true;
 }
 
 void Player::move(Interface::Location loc)
@@ -30,7 +30,7 @@ Interface::Location Player::giveLocation() const
 
 bool Player::isRemoved() const
 {
-    return false;
+    return removed_;
 }
 
 Player::~Player()
@@ -40,7 +40,7 @@ Player::~Player()
 
 bool Player::spendCash(double amount)
 {
-    if(amount < cash_){
+    if(amount <= cash_){
         cash_ -= amount;
         return true;
     }
@@ -52,7 +52,7 @@ bool Player::spendCash(double amount)
 
 bool Player::withdrawCash(int amount)
 {
-    if(amount < bank_)
+    if(amount <= bank_)
     {
         bank_ -= amount;
         cash_ += amount;
@@ -64,7 +64,7 @@ bool Player::withdrawCash(int amount)
     }
 }
 
-int Player::getCash()
+double Player::getCash()
 {
     return cash_;
 }
@@ -143,32 +143,22 @@ std::shared_ptr<std::vector<Interface::Location>> Player::getRouteVector ()
 
 void Player::takeStep ()
 {
-    //kävellen
-    if (inVehicle_ == nullptr)
+    // Askeleita (STEP_LENGTH m) per tikki kulkutavan mukaan; kulkuneuvo
+    // veloittaa ja kuluttaa akkua joka tikillä
+    if (auto taxi = std::dynamic_pointer_cast<Taxi>(inVehicle_))
     {
-        currentSteps_  ++;
+        currentSteps_ += taxi->getSpeed();
+        spendCash(taxi->getCostPerTick());
+    }
+    else if (auto scooter = std::dynamic_pointer_cast<Scooter>(inVehicle_))
+    {
+        currentSteps_ += scooter->getSpeed();
+        spendCash(scooter->getCostPerTick());
+        scooter->drainBattery(scooter->getBatteryPerTick());
     }
     else
     {
-        if (getSubClass(inVehicle_) == "nysse")
-        {
-            std::shared_ptr<Scooter> vehc = std::dynamic_pointer_cast<Scooter> (inVehicle_);
-            currentSteps_ = currentSteps_ + 4;
-        }
-
-        else if (inVehicle_->getName() == "scooter")
-        {
-            std::shared_ptr<Scooter> vehc = std::dynamic_pointer_cast<Scooter> (inVehicle_);
-            currentSteps_ = currentSteps_ + vehc->getSpeed();
-            this->spendCash(vehc->getCostPerTick());
-        }
-
-        else if (inVehicle_->getName() == "taxi")
-        {
-            std::shared_ptr<Taxi> vehc = std::dynamic_pointer_cast<Taxi> (inVehicle_);
-            currentSteps_ = currentSteps_ + vehc->getSpeed();
-            this->spendCash(vehc->getCostPerTick());
-        }
+        currentSteps_++; // kävellen
     }
 }
 
